@@ -8,11 +8,15 @@ The ASDL is a programming language agnostic way to describe an AST that will be 
 
 ```
 program = Program(function)
-function = Function(ident name, stmt body)
-stmt = Return(exp)
+function = Function(identifier name, block_item* body)
+block_item = S(statement) | D(declaration)
+declaration = Declaration(identifier name, exp? init)
+statement = Return(exp) | Expression(exp) | Null
 exp = Constant(int) 
+    | Var(identifier)
     | Unary(unary_operator, exp)
     | Binary(binary_operator, exp, exp)
+    | Assignment(exp, exp)
 unary_operator = Complement | Negate
 binary_operator = Add | Subtract | Multiply | Divide | Remainder | And | Or | Equal | NotEqual | LessThan | LessOrEqual | GreaterThan | GreaterOrEqual
 ```
@@ -21,15 +25,17 @@ binary_operator = Add | Subtract | Multiply | Divide | Remainder | And | Or | Eq
 The formal grammar describes a more strict ruleset for the grammar of a particular programming language. It follows the ASDL somewhat closely, but has more details. For example, the ASDL leaves out that a function needs to have an opening and closing brace.
 
 ```
-<program> = <function>
-<function> = "int" <ident> "(" "void" ")" "{" <stmt> "}"
-<stmt> = "return" <exp> ";"
-<exp> = <factor> | <exp> <binop> <exp>
-<factor> = <int> | <unop> <factor> | "(" <exp> ")"
-<unop> = "-" | "~" | "!"
-<binop> = "-" | "+" | "*" | "/" | "%" | "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" | ">="
-<ident> = ? An identifier token ?
-<int> = ? A constant token ?
+<program> ::= <function>
+<function> ::= "int" <identifier> "(" "void" ")" "{" { <block-item> } "}"
+<block-item> ::= <statement> | <declaration>
+<declaration> ::= "int" <identifier> [ "=" <exp> ] ";"
+<statement> ::= "return" <exp> ";" | <exp> ";" | ";"
+<exp> ::= <factor> | <exp> <binop> <exp>
+<factor> ::= <int> | <identifier> | <unop> <factor> | "(" <exp> ")"
+<unop> ::= "-" | "~" | "!"
+<binop> ::= "-" | "+" | "*" | "/" | "%" | "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "="
+<identifier> ::= ? An identifier token ?
+<int> ::= ? A constant token ?
 ```
 
 ## Tacky ASDL

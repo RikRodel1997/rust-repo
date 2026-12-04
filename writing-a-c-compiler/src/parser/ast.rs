@@ -4,49 +4,78 @@ use crate::lexer::tokens::Token;
 
 #[derive(Debug, PartialEq)]
 pub enum Node {
-    Program { function: Box<Node> },
-    Function { name: Box<Node>, body: Box<Node> },
-    Identifier(String),
-    Statement(Statement),
-    Expression(Expression),
+    Function { name: String, body: Vec<BlockItem> },
 }
 
 impl Display for Node {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
         match &self {
-            Node::Program { function } => write!(f, "prog {}", function),
-            Node::Function { name, body } => write!(f, "fn {} {}", name, body),
-            Node::Identifier(value) => write!(f, "{}", value),
-            Node::Statement(statement) => write!(f, "{}", statement),
-            Node::Expression(expression) => write!(f, "{}", expression),
+            Node::Function { name, body } => write!(f, "fn {} {:?}", name, body),
         }
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
+pub enum BlockItem {
+    Statement(Statement),
+    Declaration(Declaration),
+}
+
+impl Display for BlockItem {
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result {
+        match self {
+            Self::Statement(statement) => write!(f, "{statement}"),
+            Self::Declaration(declaration) => write!(f, "{declaration}"),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct Declaration {
+    pub name: String,
+    pub init: Option<Expression>,
+}
+
+impl Display for Declaration {
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result {
+        write!(f, "{} {:?}", self.name, self.init)
+    }
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub enum Statement {
-    Return(Box<Node>),
+    Return(Expression),
+    Expression(Expression),
+    Null,
 }
 
 impl Display for Statement {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
         match self {
             Self::Return(expr) => write!(f, "ret {expr}"),
+            Self::Expression(expr) => write!(f, "expr {expr}"),
+            Self::Null => write!(f, "null"),
         }
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub enum Expression {
     Constant(i64),
+    Var(String),
     Unary {
         operator: UnOp,
-        expression: Box<Node>,
+        direction: UnDirection,
+        expression: Box<Expression>,
     },
     Binary {
         operator: BinOp,
-        left: Box<Node>,
-        right: Box<Node>,
+        left: Box<Expression>,
+        right: Box<Expression>,
+    },
+    Assignment {
+        left: Box<Expression>,
+        right: Box<Expression>,
     },
 }
 
@@ -54,24 +83,38 @@ impl Display for Expression {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
         match self {
             Self::Constant(integer) => write!(f, "{integer}"),
+            Self::Var(var) => write!(f, "{var}"),
             Self::Unary {
                 operator,
+                direction,
                 expression,
-            } => write!(f, "{}{}", operator, expression),
+            } => match direction {
+                UnDirection::Postfix => write!(f, "{}{}", expression, operator),
+                UnDirection::Prefix => write!(f, "{}{}", operator, expression),
+            },
             Self::Binary {
                 operator,
                 left,
                 right,
             } => write!(f, "({} {} {})", operator, left, right),
+            Self::Assignment { left, right } => write!(f, "({} {})", left, right),
         }
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
+pub enum UnDirection {
+    Postfix,
+    Prefix,
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub enum UnOp {
     Complement,
     Negate,
     Not,
+    Increment,
+    Decrement,
 }
 
 impl Display for UnOp {
@@ -80,6 +123,8 @@ impl Display for UnOp {
             Self::Complement => write!(f, "~"),
             Self::Negate => write!(f, "-"),
             Self::Not => write!(f, "!"),
+            Self::Increment => write!(f, "++"),
+            Self::Decrement => write!(f, "--"),
         }
     }
 }
@@ -92,12 +137,14 @@ impl TryFrom<&Token> for UnOp {
             Token::Tilde => Ok(Self::Complement),
             Token::Hyphen => Ok(Self::Negate),
             Token::Bang => Ok(Self::Not),
+            Token::DoublePlus => Ok(Self::Increment),
+            Token::DoubleHyphen => Ok(Self::Decrement),
             _ => Err(format!("{value} is an invalid unary operator")),
         }
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub enum BinOp {
     Add,
     Subtract,
@@ -117,6 +164,16 @@ pub enum BinOp {
     LessThanOrEqual,
     GreaterThan,
     GreaterThanOrEqual,
+    AddAssign,
+    SubtractAssign,
+    MultiplyAssign,
+    DivideAssign,
+    RemainderAssign,
+    AndAssign,
+    OrAssign,
+    XorAssign,
+    LShiftAssign,
+    RShiftAssign,
 }
 
 impl Display for BinOp {
@@ -140,6 +197,16 @@ impl Display for BinOp {
             Self::LessThanOrEqual => write!(f, ">"),
             Self::GreaterThan => write!(f, "<="),
             Self::GreaterThanOrEqual => write!(f, ">="),
+            Self::AddAssign => write!(f, "+="),
+            Self::SubtractAssign => write!(f, "-="),
+            Self::MultiplyAssign => write!(f, "*="),
+            Self::DivideAssign => write!(f, "/="),
+            Self::RemainderAssign => write!(f, "%="),
+            Self::AndAssign => write!(f, "&="),
+            Self::OrAssign => write!(f, "|="),
+            Self::XorAssign => write!(f, "^="),
+            Self::LShiftAssign => write!(f, "<<="),
+            Self::RShiftAssign => write!(f, ">>="),
         }
     }
 }
@@ -167,10 +234,17 @@ impl TryFrom<&Token> for BinOp {
             Token::LessThanOrEqual => Ok(Self::LessThanOrEqual),
             Token::GreaterThan => Ok(Self::GreaterThan),
             Token::GreaterThanOrEqual => Ok(Self::GreaterThanOrEqual),
-            _ => {
-                let message = format!("token {value} is an invalid binary operator");
-                panic!("{}", message);
-            }
+            Token::PlusEqual => Ok(Self::AddAssign),
+            Token::MinusEqual => Ok(Self::SubtractAssign),
+            Token::StarEqual => Ok(Self::MultiplyAssign),
+            Token::ForwardSlashEqual => Ok(Self::DivideAssign),
+            Token::ModuloEqual => Ok(Self::RemainderAssign),
+            Token::AmpersandEqual => Ok(Self::AndAssign),
+            Token::PipeEqual => Ok(Self::OrAssign),
+            Token::CarrotEqual => Ok(Self::XorAssign),
+            Token::LShiftEqual => Ok(Self::LShiftAssign),
+            Token::RShiftEqual => Ok(Self::RShiftAssign),
+            other => Err(format!("token {other} is an invalid binary operator")),
         }
     }
 }

@@ -15,7 +15,7 @@ impl<'a> Lexer<'a> {
 
     pub fn lex(&mut self) -> Result<Vec<Token>, String> {
         let mut result = Vec::new();
-        while let Some(c) = self.chars.next() {
+        while let Some(c) = self.take() {
             match c {
                 ' ' | '\t' | '\n' | '\r' => continue,
                 '(' => result.push(Token::OpenParen),
@@ -24,76 +24,138 @@ impl<'a> Lexer<'a> {
                 '}' => result.push(Token::CloseBrace),
                 ';' => result.push(Token::SemiColon),
                 '~' => result.push(Token::Tilde),
-                '+' => result.push(Token::Plus),
-                '*' => result.push(Token::Star),
-                '%' => result.push(Token::Modulo),
-                '=' => match self.chars.peek().expect("unexpected eof after =") {
+                '+' => match self.peek().expect("unexpected eof after +") {
+                    '=' => {
+                        result.push(Token::PlusEqual);
+                        self.take();
+                    }
+                    '+' => {
+                        result.push(Token::DoublePlus);
+                        self.take();
+                    }
+                    _ => result.push(Token::Plus),
+                },
+                '*' => match self.peek().expect("unexpected eof after *") {
+                    '=' => {
+                        result.push(Token::StarEqual);
+                        self.take();
+                    }
+                    _ => result.push(Token::Star),
+                },
+                '%' => match self.peek().expect("unexpected eof after %") {
+                    '=' => {
+                        result.push(Token::ModuloEqual);
+                        self.take();
+                    }
+                    _ => result.push(Token::Modulo),
+                },
+                '=' => match self.peek().expect("unexpected eof after =") {
                     '=' => {
                         result.push(Token::DoubleEqual);
-                        self.chars.next();
+                        self.take();
                     }
                     _ => result.push(Token::Equal),
                 },
-                '&' => match self.chars.peek().expect("unexpected eof after &") {
+                '&' => match self.peek().expect("unexpected eof after &") {
                     '&' => {
                         result.push(Token::DoubleAmpersand);
-                        self.chars.next();
+                        self.take();
+                    }
+                    '=' => {
+                        result.push(Token::AmpersandEqual);
+                        self.take();
                     }
                     _ => result.push(Token::Ampersand),
                 },
-                '|' => match self.chars.peek().expect("unexpected eof after |") {
+                '|' => match self.peek().expect("unexpected eof after |") {
                     '|' => {
                         result.push(Token::DoublePipe);
-                        self.chars.next();
+                        self.take();
+                    }
+                    '=' => {
+                        result.push(Token::PipeEqual);
+                        self.take();
                     }
                     _ => result.push(Token::Pipe),
                 },
-                '^' => result.push(Token::Carrot),
-                '!' => match self.chars.peek().expect("unexpected eof after !") {
+                '^' => match self.peek().expect("unexpected eof after ^") {
+                    '=' => {
+                        result.push(Token::CarrotEqual);
+                        self.take();
+                    }
+                    _ => result.push(Token::Carrot),
+                },
+                '!' => match self.peek().expect("unexpected eof after !") {
                     '=' => {
                         result.push(Token::BangEqual);
-                        self.chars.next();
+                        self.take();
                     }
                     _ => result.push(Token::Bang),
                 },
-                '>' => match self.chars.peek().expect("unexpected eof after >") {
+                '>' => match self.peek().expect("unexpected eof after >") {
                     '>' => {
-                        result.push(Token::RShift);
-                        self.chars.next();
+                        self.take();
+                        match self.peek().expect("unexpected eof after >>") {
+                            '=' => {
+                                result.push(Token::RShiftEqual);
+                                self.take();
+                            }
+                            _ => {
+                                result.push(Token::RShift);
+                                self.take();
+                            }
+                        }
                     }
                     '=' => {
                         result.push(Token::GreaterThanOrEqual);
-                        self.chars.next();
+                        self.take();
                     }
                     _ => {
                         result.push(Token::GreaterThan);
-                        self.chars.next();
+                        self.take();
                     }
                 },
-                '<' => match self.chars.peek().expect("unexpected eof after <") {
+                '<' => match self.peek().expect("unexpected eof after <") {
                     '<' => {
-                        result.push(Token::LShift);
-                        self.chars.next();
+                        self.take();
+                        match self.peek().expect("unexpected eof after <<") {
+                            '=' => {
+                                result.push(Token::LShiftEqual);
+                                self.take();
+                            }
+                            _ => {
+                                result.push(Token::LShift);
+                                self.take();
+                            }
+                        }
                     }
                     '=' => {
                         result.push(Token::LessThanOrEqual);
-                        self.chars.next();
+                        self.take();
                     }
                     _ => {
                         result.push(Token::LessThan);
-                        self.chars.next();
+                        self.take();
                     }
                 },
-                '-' => match self.chars.peek().expect("unexpected eof after -") {
+                '-' => match self.peek().expect("unexpected eof after -") {
                     '-' => {
                         result.push(Token::DoubleHyphen);
-                        self.chars.next();
+                        self.take();
+                    }
+                    '=' => {
+                        result.push(Token::MinusEqual);
+                        self.take();
                     }
                     _ => result.push(Token::Hyphen),
                 },
-                '/' => match self.chars.peek().expect("unexpected eof after /") {
+                '/' => match self.peek().expect("unexpected eof after /") {
                     '/' => {
                         self.skip_comment();
+                    }
+                    '=' => {
+                        result.push(Token::ForwardSlashEqual);
+                        self.take();
                     }
                     _ => result.push(Token::ForwardSlash),
                 },
@@ -108,11 +170,20 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
+
         Ok(result)
     }
 
+    fn peek(&mut self) -> Option<&char> {
+        self.chars.peek()
+    }
+
+    fn take(&mut self) -> Option<char> {
+        self.chars.next()
+    }
+
     fn skip_comment(&mut self) {
-        while let Some(c) = self.chars.next() {
+        while let Some(c) = self.take() {
             if c == '\n' {
                 break;
             }
@@ -121,10 +192,10 @@ impl<'a> Lexer<'a> {
 
     fn constant<'b>(&mut self, c: char) -> Token {
         let mut buffer = String::from(c);
-        while let Some(ch) = self.chars.peek() {
+        while let Some(ch) = self.peek() {
             if ch.is_numeric() {
                 buffer.push(*ch);
-                self.chars.next();
+                self.take();
                 continue;
             }
             break;
@@ -137,10 +208,10 @@ impl<'a> Lexer<'a> {
 
     fn identifier<'b>(&mut self, c: char) -> Token {
         let mut buffer = String::from(c);
-        while let Some(ch) = self.chars.peek() {
+        while let Some(ch) = self.peek() {
             if ch.is_alphanumeric() {
                 buffer.push(*ch);
-                self.chars.next();
+                self.take();
                 continue;
             }
             break;
@@ -175,6 +246,29 @@ mod tests {
         result.extend(tokens);
         result.extend(vec![Token::SemiColon, Token::CloseBrace]);
         return result;
+    }
+
+    #[test]
+    fn test_compound_assignment() {
+        let tokens = Lexer::new(&input("+= -= *= /= %= &= |= ^= <<= >>="))
+            .lex()
+            .expect("lexing failed");
+
+        assert_eq!(
+            tokens,
+            expected(vec![
+                Token::PlusEqual,
+                Token::MinusEqual,
+                Token::StarEqual,
+                Token::ForwardSlashEqual,
+                Token::ModuloEqual,
+                Token::AmpersandEqual,
+                Token::PipeEqual,
+                Token::CarrotEqual,
+                Token::LShiftEqual,
+                Token::RShiftEqual,
+            ])
+        );
     }
 
     #[test]

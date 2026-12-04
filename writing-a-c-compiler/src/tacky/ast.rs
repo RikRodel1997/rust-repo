@@ -4,9 +4,6 @@ use crate::parser::{BinOp, UnOp};
 
 #[derive(Debug, PartialEq)]
 pub enum TackyNode {
-    Program {
-        function: Box<TackyNode>,
-    },
     Function {
         name: String,
         instructions: Vec<TackyInstruction>,
@@ -16,7 +13,6 @@ pub enum TackyNode {
 impl Display for TackyNode {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
         match &self {
-            TackyNode::Program { function } => write!(f, "prog {}", function),
             TackyNode::Function { name, instructions } => {
                 write!(f, "fn {}", name)?;
                 for instruction in instructions.iter() {
@@ -126,6 +122,7 @@ impl From<&UnOp> for TackyUnOp {
             UnOp::Complement => Self::Complement,
             UnOp::Negate => Self::Negate,
             UnOp::Not => Self::Not,
+            _ => todo!(),
         }
     }
 }
@@ -150,6 +147,16 @@ pub enum TackyBinOp {
     LessThanOrEqual,
     GreaterThan,
     GreaterThanOrEqual,
+    AddAssign,
+    SubtractAssign,
+    MultiplyAssign,
+    DivideAssign,
+    RemainderAssign,
+    AndAssign,
+    OrAssign,
+    XorAssign,
+    LShiftAssign,
+    RShiftAssign,
 }
 
 impl Display for TackyBinOp {
@@ -173,6 +180,16 @@ impl Display for TackyBinOp {
             Self::LessThanOrEqual => write!(f, ">"),
             Self::GreaterThan => write!(f, "<="),
             Self::GreaterThanOrEqual => write!(f, ">="),
+            Self::AddAssign => write!(f, "+="),
+            Self::SubtractAssign => write!(f, "-="),
+            Self::MultiplyAssign => write!(f, "*="),
+            Self::DivideAssign => write!(f, "/="),
+            Self::RemainderAssign => write!(f, "%="),
+            Self::AndAssign => write!(f, "&="),
+            Self::OrAssign => write!(f, "|="),
+            Self::XorAssign => write!(f, "^="),
+            Self::LShiftAssign => write!(f, "<<="),
+            Self::RShiftAssign => write!(f, ">>="),
         }
     }
 }
@@ -198,6 +215,16 @@ impl From<&BinOp> for TackyBinOp {
             BinOp::LessThanOrEqual => TackyBinOp::LessThanOrEqual,
             BinOp::GreaterThan => TackyBinOp::GreaterThan,
             BinOp::GreaterThanOrEqual => TackyBinOp::GreaterThanOrEqual,
+            BinOp::AddAssign => TackyBinOp::AddAssign,
+            BinOp::SubtractAssign => TackyBinOp::SubtractAssign,
+            BinOp::MultiplyAssign => TackyBinOp::MultiplyAssign,
+            BinOp::DivideAssign => TackyBinOp::DivideAssign,
+            BinOp::RemainderAssign => TackyBinOp::RemainderAssign,
+            BinOp::AndAssign => TackyBinOp::AndAssign,
+            BinOp::OrAssign => TackyBinOp::OrAssign,
+            BinOp::XorAssign => TackyBinOp::XorAssign,
+            BinOp::LShiftAssign => TackyBinOp::LShiftAssign,
+            BinOp::RShiftAssign => TackyBinOp::RShiftAssign,
         }
     }
 }

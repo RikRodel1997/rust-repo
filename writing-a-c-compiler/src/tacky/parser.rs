@@ -1,5 +1,5 @@
 use crate::{
-    parser::{Expression, Node, Statement},
+    parser::{BlockItem, Expression, Node, Statement},
     tacky::{TackyBinOp, TackyInstruction, TackyNode, TackyUnOp, TackyValue},
 };
 
@@ -23,43 +23,45 @@ impl<'a> TackyParser<'a> {
     }
 
     pub fn parse(&mut self) -> Result<TackyNode, String> {
-        if let Node::Program { function } = &self.ast {
-            Ok(TackyNode::Program {
-                function: Box::new(self.to_tacky_node(&*function)?),
-            })
-        } else {
-            Err(format!("expected Program, got {}", self.ast))
+        match self.ast {
+            Node::Function { name, body } => Ok(TackyNode::Function {
+                name: name.to_string(),
+                instructions: self.to_tacky_instructions(body)?,
+            }),
         }
     }
 
-    fn to_tacky_node(&mut self, node: &Node) -> Result<TackyNode, String> {
-        match node {
-            Node::Function { name, body } => {
-                if let Node::Identifier(value) = &**name {
-                    Ok(TackyNode::Function {
-                        name: value.to_string(),
-                        instructions: self.to_tacky_instructions(&**body)?,
-                    })
-                } else {
-                    Err(format!("expected Function name to be Ident, got {}", name))
+    fn to_tacky_instructions(
+        &mut self,
+        block_items: &Vec<BlockItem>,
+    ) -> Result<Vec<TackyInstruction>, String> {
+        let mut instructions = vec![];
+
+        for block_item in block_items.iter() {
+            match block_item {
+                BlockItem::Statement(statement) => match statement {
+                    Statement::Return(expression) => {
+                        let value = self.emit_expression(expression, &mut instructions)?;
+                        instructions.push(TackyInstruction::Return(value));
+                    }
+                    Statement::Expression(expression) => {
+                        self.emit_expression(expression, &mut instructions)?;
+                    }
+                    _ => todo!(),
+                },
+                BlockItem::Declaration(declaration) => {
+                    if let Some(init) = &declaration.init {
+                        let value = self.emit_expression(init, &mut instructions)?;
+
+                        instructions.push(TackyInstruction::Copy {
+                            src: value,
+                            dst: TackyValue::Var(declaration.name.clone()),
+                        });
+                    }
                 }
             }
-            _ => Err(format!("unknown node to parse to ASM node {}", node)),
         }
-    }
 
-    fn to_tacky_instructions(&mut self, node: &Node) -> Result<Vec<TackyInstruction>, String> {
-        let mut instructions = vec![];
-        match node {
-            Node::Statement(Statement::Return(expression)) => match &**expression {
-                Node::Expression(expression) => {
-                    let value = self.emit_expression(expression, &mut instructions)?;
-                    instructions.push(TackyInstruction::Return(value));
-                }
-                _ => return Err(format!("unable to convert {node} to TACKY instruction")),
-            },
-            _ => return Err(format!("unable to convert {node} to TACKY instruction")),
-        };
         Ok(instructions)
     }
 
@@ -73,143 +75,148 @@ impl<'a> TackyParser<'a> {
             Expression::Unary {
                 operator,
                 expression,
+                ..
             } => {
-                if let Node::Expression(expression) = &**expression {
-                    let inner_value = self.emit_expression(&expression, instructions)?;
-                    let dst = {
-                        let tmp = format!("tmp.{}", self.temp_count);
-                        self.temp_count += 1;
-                        TackyValue::Var(tmp)
-                    };
+                let inner_value = self.emit_expression(&expression, instructions)?;
+                let dst = {
+                    let tmp = format!("tmp.{}", self.temp_count);
+                    self.temp_count += 1;
+                    TackyValue::Var(tmp)
+                };
 
-                    instructions.push(TackyInstruction::Unary {
-                        operator: TackyUnOp::from(operator),
-                        src: inner_value,
-                        dst: dst.clone(),
-                    });
-                    Ok(dst)
-                } else {
-                    return Err(format!("{expression} is not a valid expression"));
-                }
+                instructions.push(TackyInstruction::Unary {
+                    operator: TackyUnOp::from(operator),
+                    src: inner_value,
+                    dst: dst.clone(),
+                });
+                Ok(dst)
             }
             Expression::Binary {
                 operator,
                 left,
                 right,
             } => {
-                if let (Node::Expression(left), Node::Expression(right)) = (&**left, &**right) {
-                    let operator = TackyBinOp::from(operator);
+                let operator = TackyBinOp::from(operator);
 
-                    match operator {
-                        TackyBinOp::DoubleAmpersand => {
-                            let dst = {
-                                let tmp = format!("tmp.{}", self.temp_count);
-                                self.temp_count += 1;
-                                TackyValue::Var(tmp)
-                            };
+                match operator {
+                    TackyBinOp::DoubleAmpersand => {
+                        let dst = {
+                            let tmp = format!("tmp.{}", self.temp_count);
+                            self.temp_count += 1;
+                            TackyValue::Var(tmp)
+                        };
 
-                            let false_label = format!("tmp_false.{}", self.temp_false_count);
-                            self.temp_false_count += 1;
+                        let false_label = format!("tmp_false.{}", self.temp_false_count);
+                        self.temp_false_count += 1;
 
-                            let end_label = format!("tmp_end.{}", self.temp_end_count);
-                            self.temp_end_count += 1;
+                        let end_label = format!("tmp_end.{}", self.temp_end_count);
+                        self.temp_end_count += 1;
 
-                            let left = self.emit_expression(&left, instructions)?;
-                            instructions.push(TackyInstruction::JumpIfZero {
-                                condition: left,
-                                target: false_label.clone(),
-                            });
+                        let left = self.emit_expression(&left, instructions)?;
+                        instructions.push(TackyInstruction::JumpIfZero {
+                            condition: left,
+                            target: false_label.clone(),
+                        });
 
-                            let right = self.emit_expression(&right, instructions)?;
-                            instructions.push(TackyInstruction::JumpIfZero {
-                                condition: right,
-                                target: false_label.clone(),
-                            });
+                        let right = self.emit_expression(&right, instructions)?;
+                        instructions.push(TackyInstruction::JumpIfZero {
+                            condition: right,
+                            target: false_label.clone(),
+                        });
 
-                            instructions.push(TackyInstruction::Copy {
-                                src: TackyValue::Constant(1),
-                                dst: dst.clone(),
-                            });
+                        instructions.push(TackyInstruction::Copy {
+                            src: TackyValue::Constant(1),
+                            dst: dst.clone(),
+                        });
 
-                            instructions.push(TackyInstruction::Jump {
-                                target: end_label.clone(),
-                            });
+                        instructions.push(TackyInstruction::Jump {
+                            target: end_label.clone(),
+                        });
 
-                            instructions.push(TackyInstruction::Label(false_label.clone()));
+                        instructions.push(TackyInstruction::Label(false_label.clone()));
 
-                            instructions.push(TackyInstruction::Copy {
-                                src: TackyValue::Constant(0),
-                                dst: dst.clone(),
-                            });
+                        instructions.push(TackyInstruction::Copy {
+                            src: TackyValue::Constant(0),
+                            dst: dst.clone(),
+                        });
 
-                            instructions.push(TackyInstruction::Label(end_label.clone()));
-                            Ok(dst)
-                        }
-                        TackyBinOp::DoublePipe => {
-                            let dst = {
-                                let tmp = format!("tmp.{}", self.temp_count);
-                                self.temp_count += 1;
-                                TackyValue::Var(tmp)
-                            };
-
-                            let true_label = format!("tmp_true.{}", self.temp_true_count);
-                            self.temp_true_count += 1;
-
-                            let end_label = format!("tmp_end.{}", self.temp_end_count);
-                            self.temp_end_count += 1;
-
-                            let left = self.emit_expression(&left, instructions)?;
-                            instructions.push(TackyInstruction::JumpIfNotZero {
-                                condition: left,
-                                target: true_label.clone(),
-                            });
-
-                            let right = self.emit_expression(&right, instructions)?;
-                            instructions.push(TackyInstruction::JumpIfNotZero {
-                                condition: right,
-                                target: true_label.clone(),
-                            });
-
-                            instructions.push(TackyInstruction::Copy {
-                                src: TackyValue::Constant(0),
-                                dst: dst.clone(),
-                            });
-
-                            instructions.push(TackyInstruction::Jump {
-                                target: end_label.clone(),
-                            });
-
-                            instructions.push(TackyInstruction::Label(true_label.clone()));
-
-                            instructions.push(TackyInstruction::Copy {
-                                src: TackyValue::Constant(1),
-                                dst: dst.clone(),
-                            });
-
-                            instructions.push(TackyInstruction::Label(end_label.clone()));
-                            Ok(dst)
-                        }
-                        _ => {
-                            let src_left = self.emit_expression(&left, instructions)?;
-                            let src_right = self.emit_expression(&right, instructions)?;
-                            let dst = {
-                                let tmp = format!("tmp.{}", self.temp_count);
-                                self.temp_count += 1;
-                                TackyValue::Var(tmp)
-                            };
-
-                            instructions.push(TackyInstruction::Binary {
-                                operator,
-                                src1: src_left,
-                                src2: src_right,
-                                dst: dst.clone(),
-                            });
-                            Ok(dst)
-                        }
+                        instructions.push(TackyInstruction::Label(end_label.clone()));
+                        Ok(dst)
                     }
-                } else {
-                    return Err(format!("{left} or {right} is not a valid expression"));
+                    TackyBinOp::DoublePipe => {
+                        let dst = {
+                            let tmp = format!("tmp.{}", self.temp_count);
+                            self.temp_count += 1;
+                            TackyValue::Var(tmp)
+                        };
+
+                        let true_label = format!("tmp_true.{}", self.temp_true_count);
+                        self.temp_true_count += 1;
+
+                        let end_label = format!("tmp_end.{}", self.temp_end_count);
+                        self.temp_end_count += 1;
+
+                        let left = self.emit_expression(&left, instructions)?;
+                        instructions.push(TackyInstruction::JumpIfNotZero {
+                            condition: left,
+                            target: true_label.clone(),
+                        });
+
+                        let right = self.emit_expression(&right, instructions)?;
+                        instructions.push(TackyInstruction::JumpIfNotZero {
+                            condition: right,
+                            target: true_label.clone(),
+                        });
+
+                        instructions.push(TackyInstruction::Copy {
+                            src: TackyValue::Constant(0),
+                            dst: dst.clone(),
+                        });
+
+                        instructions.push(TackyInstruction::Jump {
+                            target: end_label.clone(),
+                        });
+
+                        instructions.push(TackyInstruction::Label(true_label.clone()));
+
+                        instructions.push(TackyInstruction::Copy {
+                            src: TackyValue::Constant(1),
+                            dst: dst.clone(),
+                        });
+
+                        instructions.push(TackyInstruction::Label(end_label.clone()));
+                        Ok(dst)
+                    }
+                    _ => {
+                        let src_left = self.emit_expression(&left, instructions)?;
+                        let src_right = self.emit_expression(&right, instructions)?;
+                        let dst = {
+                            let tmp = format!("tmp.{}", self.temp_count);
+                            self.temp_count += 1;
+                            TackyValue::Var(tmp)
+                        };
+
+                        instructions.push(TackyInstruction::Binary {
+                            operator,
+                            src1: src_left,
+                            src2: src_right,
+                            dst: dst.clone(),
+                        });
+                        Ok(dst)
+                    }
                 }
+            }
+            Expression::Var(variable) => Ok(TackyValue::Var(variable.into())),
+            Expression::Assignment { left, right } => {
+                let lhs = self.emit_expression(*&left, instructions)?;
+                let rhs = self.emit_expression(*&right, instructions)?;
+
+                instructions.push(TackyInstruction::Copy {
+                    src: rhs,
+                    dst: lhs.clone(),
+                });
+
+                return Ok(lhs);
             }
         }
     }
@@ -218,60 +225,128 @@ impl<'a> TackyParser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::{BinOp, UnOp};
+    use crate::{lexer::Lexer, parser::Parser};
 
-    fn input(body: Node) -> Node {
-        Node::Program {
-            function: Box::new(Node::Function {
-                name: Box::new(Node::Identifier("main".into())),
-                body: Box::new(body),
-            }),
-        }
+    fn get_ast(input: &str) -> Result<TackyNode, String> {
+        let tokens = Lexer::new(&format!("int main(void) {{ {input}; }}")).lex()?;
+        let ast = Parser::new(&tokens).parse().expect("parsing failed");
+        let tacky_ast = TackyParser::new(&ast)
+            .parse()
+            .expect("tacky parsing failed");
+
+        return Ok(tacky_ast);
     }
 
     fn expected(instructions: Vec<TackyInstruction>) -> TackyNode {
-        TackyNode::Program {
-            function: Box::new(TackyNode::Function {
-                name: "main".into(),
-                instructions,
-            }),
+        TackyNode::Function {
+            name: "main".into(),
+            instructions,
         }
     }
 
-    fn binary(operator: BinOp, left: Expression, right: Expression) -> Expression {
-        Expression::Binary {
+    fn copy(src: TackyValue, dst: TackyValue) -> TackyInstruction {
+        TackyInstruction::Copy { src, dst }
+    }
+
+    fn constant(value: i64) -> TackyValue {
+        TackyValue::Constant(value)
+    }
+
+    fn var(value: &str) -> TackyValue {
+        TackyValue::Var(value.into())
+    }
+
+    fn binary(
+        operator: TackyBinOp,
+        src1: TackyValue,
+        src2: TackyValue,
+        dst: TackyValue,
+    ) -> TackyInstruction {
+        TackyInstruction::Binary {
             operator,
-            left: Box::new(Node::Expression(left)),
-            right: Box::new(Node::Expression(right)),
+            src1,
+            src2,
+            dst,
         }
     }
 
-    fn unary(operator: UnOp, expression: Expression) -> Expression {
-        Expression::Unary {
-            operator,
-            expression: Box::new(Node::Expression(expression)),
-        }
+    fn unary(operator: TackyUnOp, src: TackyValue, dst: TackyValue) -> TackyInstruction {
+        TackyInstruction::Unary { operator, src, dst }
+    }
+
+    #[test]
+    fn test_using_variable_in_own_initializer() -> Result<(), String> {
+        let ast = get_ast("int a = a + 1; return a")?;
+
+        let expected = expected(vec![
+            binary(TackyBinOp::Add, var("a.0"), constant(1), var("tmp.0")),
+            copy(var("tmp.0"), var("a.0")),
+            TackyInstruction::Return(var("a.0")),
+        ]);
+
+        assert_eq!(ast, expected);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_multiple_declarations() -> Result<(), String> {
+        let ast = get_ast("int a; int b = 10; a = 25; int c = 5 + 3; return a - (b + c)")?;
+
+        let expected = expected(vec![
+            copy(constant(10), var("b.0")),
+            copy(constant(25), var("a.0")),
+            binary(TackyBinOp::Add, constant(5), constant(3), var("tmp.0")),
+            copy(var("tmp.0"), var("c.0")),
+            binary(TackyBinOp::Add, var("b.0"), var("c.0"), var("tmp.1")),
+            binary(TackyBinOp::Subtract, var("a.0"), var("tmp.1"), var("tmp.2")),
+            TackyInstruction::Return(var("tmp.2")),
+        ]);
+
+        assert_eq!(ast, expected);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_basic_declaration() -> Result<(), String> {
+        let ast = get_ast("int a = 1; return a")?;
+
+        let expected = expected(vec![
+            copy(constant(1), var("a.0")),
+            TackyInstruction::Return(var("a.0")),
+        ]);
+
+        assert_eq!(ast, expected);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_uninitialized_declaration() -> Result<(), String> {
+        let ast = get_ast("int a; a = 1; return a")?;
+
+        let expected = expected(vec![
+            copy(constant(1), var("a.0")),
+            TackyInstruction::Return(var("a.0")),
+        ]);
+
+        assert_eq!(ast, expected);
+
+        Ok(())
     }
 
     #[test]
     fn test_less_than_or_equal() -> Result<(), String> {
-        let ast = input(Node::Statement(Statement::Return(Box::new(
-            Node::Expression(binary(
-                BinOp::LessThanOrEqual,
-                Expression::Constant(3),
-                Expression::Constant(5),
-            )),
-        ))));
-
-        let ast = TackyParser::new(&ast).parse().expect("parsing failed");
+        let ast = get_ast("return 3 <= 5")?;
 
         let expected = expected(vec![
-            TackyInstruction::Binary {
-                operator: TackyBinOp::LessThanOrEqual,
-                src1: TackyValue::Constant(3),
-                src2: TackyValue::Constant(5),
-                dst: TackyValue::Var("tmp.0".into()),
-            },
+            binary(
+                TackyBinOp::LessThanOrEqual,
+                constant(3),
+                constant(5),
+                var("tmp.0"),
+            ),
             TackyInstruction::Return(TackyValue::Var("tmp.0".into())),
         ]);
 
@@ -282,18 +357,10 @@ mod tests {
 
     #[test]
     fn test_not() -> Result<(), String> {
-        let ast = input(Node::Statement(Statement::Return(Box::new(
-            Node::Expression(unary(UnOp::Not, Expression::Constant(3))),
-        ))));
-
-        let ast = TackyParser::new(&ast).parse().expect("parsing failed");
+        let ast = get_ast("return !3")?;
 
         let expected = expected(vec![
-            TackyInstruction::Unary {
-                operator: TackyUnOp::Not,
-                src: TackyValue::Constant(3),
-                dst: TackyValue::Var("tmp.0".into()),
-            },
+            unary(TackyUnOp::Not, constant(3), var("tmp.0")),
             TackyInstruction::Return(TackyValue::Var("tmp.0".into())),
         ]);
 
@@ -304,15 +371,7 @@ mod tests {
 
     #[test]
     fn test_double_ampersand() -> Result<(), String> {
-        let ast = input(Node::Statement(Statement::Return(Box::new(
-            Node::Expression(binary(
-                BinOp::DoubleAmpersand,
-                Expression::Constant(0),
-                Expression::Constant(0),
-            )),
-        ))));
-
-        let ast = TackyParser::new(&ast).parse().expect("parsing failed");
+        let ast = get_ast("return 0 && 0")?;
 
         let expected = expected(vec![
             TackyInstruction::JumpIfZero {
@@ -323,18 +382,12 @@ mod tests {
                 condition: TackyValue::Constant(0),
                 target: "tmp_false.0".to_string(),
             },
-            TackyInstruction::Copy {
-                src: TackyValue::Constant(1),
-                dst: TackyValue::Var("tmp.0".to_string()),
-            },
+            copy(constant(1), var("tmp.0")),
             TackyInstruction::Jump {
                 target: "tmp_end.0".to_string(),
             },
             TackyInstruction::Label("tmp_false.0".to_string()),
-            TackyInstruction::Copy {
-                src: TackyValue::Constant(0),
-                dst: TackyValue::Var("tmp.0".to_string()),
-            },
+            copy(constant(0), var("tmp.0")),
             TackyInstruction::Label("tmp_end.0".to_string()),
             TackyInstruction::Return(TackyValue::Var("tmp.0".into())),
         ]);
@@ -346,15 +399,7 @@ mod tests {
 
     #[test]
     fn test_double_pipe() -> Result<(), String> {
-        let ast = input(Node::Statement(Statement::Return(Box::new(
-            Node::Expression(binary(
-                BinOp::DoublePipe,
-                Expression::Constant(0),
-                Expression::Constant(0),
-            )),
-        ))));
-
-        let ast = TackyParser::new(&ast).parse().expect("parsing failed");
+        let ast = get_ast("return 0 || 0")?;
 
         let expected = expected(vec![
             TackyInstruction::JumpIfNotZero {
@@ -365,18 +410,12 @@ mod tests {
                 condition: TackyValue::Constant(0),
                 target: "tmp_true.0".to_string(),
             },
-            TackyInstruction::Copy {
-                src: TackyValue::Constant(0),
-                dst: TackyValue::Var("tmp.0".to_string()),
-            },
+            copy(constant(0), var("tmp.0")),
             TackyInstruction::Jump {
                 target: "tmp_end.0".to_string(),
             },
             TackyInstruction::Label("tmp_true.0".to_string()),
-            TackyInstruction::Copy {
-                src: TackyValue::Constant(1),
-                dst: TackyValue::Var("tmp.0".to_string()),
-            },
+            copy(constant(1), var("tmp.0")),
             TackyInstruction::Label("tmp_end.0".to_string()),
             TackyInstruction::Return(TackyValue::Var("tmp.0".into())),
         ]);
@@ -388,23 +427,10 @@ mod tests {
 
     #[test]
     fn test_equal() -> Result<(), String> {
-        let ast = input(Node::Statement(Statement::Return(Box::new(
-            Node::Expression(binary(
-                BinOp::Equal,
-                Expression::Constant(3),
-                Expression::Constant(5),
-            )),
-        ))));
-
-        let ast = TackyParser::new(&ast).parse().expect("parsing failed");
+        let ast = get_ast("return 3 == 5")?;
 
         let expected = expected(vec![
-            TackyInstruction::Binary {
-                operator: TackyBinOp::Equal,
-                src1: TackyValue::Constant(3),
-                src2: TackyValue::Constant(5),
-                dst: TackyValue::Var("tmp.0".into()),
-            },
+            binary(TackyBinOp::Equal, constant(3), constant(5), var("tmp.0")),
             TackyInstruction::Return(TackyValue::Var("tmp.0".into())),
         ]);
 
@@ -415,23 +441,10 @@ mod tests {
 
     #[test]
     fn test_bitwise_or() -> Result<(), String> {
-        let ast = input(Node::Statement(Statement::Return(Box::new(
-            Node::Expression(binary(
-                BinOp::Or,
-                Expression::Constant(3),
-                Expression::Constant(5),
-            )),
-        ))));
-
-        let ast = TackyParser::new(&ast).parse().expect("parsing failed");
+        let ast = get_ast("return 3 | 5")?;
 
         let expected = expected(vec![
-            TackyInstruction::Binary {
-                operator: TackyBinOp::Or,
-                src1: TackyValue::Constant(3),
-                src2: TackyValue::Constant(5),
-                dst: TackyValue::Var("tmp.0".into()),
-            },
+            binary(TackyBinOp::Or, constant(3), constant(5), var("tmp.0")),
             TackyInstruction::Return(TackyValue::Var("tmp.0".into())),
         ]);
 
@@ -441,23 +454,10 @@ mod tests {
 
     #[test]
     fn test_bitwise_xor() -> Result<(), String> {
-        let ast = input(Node::Statement(Statement::Return(Box::new(
-            Node::Expression(binary(
-                BinOp::Xor,
-                Expression::Constant(3),
-                Expression::Constant(5),
-            )),
-        ))));
-
-        let ast = TackyParser::new(&ast).parse().expect("parsing failed");
+        let ast = get_ast("return 3 ^ 5")?;
 
         let expected = expected(vec![
-            TackyInstruction::Binary {
-                operator: TackyBinOp::Xor,
-                src1: TackyValue::Constant(3),
-                src2: TackyValue::Constant(5),
-                dst: TackyValue::Var("tmp.0".into()),
-            },
+            binary(TackyBinOp::Xor, constant(3), constant(5), var("tmp.0")),
             TackyInstruction::Return(TackyValue::Var("tmp.0".into())),
         ]);
 
@@ -467,23 +467,10 @@ mod tests {
 
     #[test]
     fn test_bitwise_lshift() -> Result<(), String> {
-        let ast = input(Node::Statement(Statement::Return(Box::new(
-            Node::Expression(binary(
-                BinOp::LShift,
-                Expression::Constant(3),
-                Expression::Constant(5),
-            )),
-        ))));
-
-        let ast = TackyParser::new(&ast).parse().expect("parsing failed");
+        let ast = get_ast("return 3 << 5")?;
 
         let expected = expected(vec![
-            TackyInstruction::Binary {
-                operator: TackyBinOp::LShift,
-                src1: TackyValue::Constant(3),
-                src2: TackyValue::Constant(5),
-                dst: TackyValue::Var("tmp.0".into()),
-            },
+            binary(TackyBinOp::LShift, constant(3), constant(5), var("tmp.0")),
             TackyInstruction::Return(TackyValue::Var("tmp.0".into())),
         ]);
 
@@ -494,23 +481,10 @@ mod tests {
 
     #[test]
     fn test_bitwise_rshift() -> Result<(), String> {
-        let ast = input(Node::Statement(Statement::Return(Box::new(
-            Node::Expression(binary(
-                BinOp::RShift,
-                Expression::Constant(3),
-                Expression::Constant(5),
-            )),
-        ))));
-
-        let ast = TackyParser::new(&ast).parse().expect("parsing failed");
+        let ast = get_ast("return 3 >> 5")?;
 
         let expected = expected(vec![
-            TackyInstruction::Binary {
-                operator: TackyBinOp::RShift,
-                src1: TackyValue::Constant(3),
-                src2: TackyValue::Constant(5),
-                dst: TackyValue::Var("tmp.0".into()),
-            },
+            binary(TackyBinOp::RShift, constant(3), constant(5), var("tmp.0")),
             TackyInstruction::Return(TackyValue::Var("tmp.0".into())),
         ]);
 
@@ -521,23 +495,10 @@ mod tests {
 
     #[test]
     fn test_bitwise_and() -> Result<(), String> {
-        let ast = input(Node::Statement(Statement::Return(Box::new(
-            Node::Expression(binary(
-                BinOp::And,
-                Expression::Constant(3),
-                Expression::Constant(5),
-            )),
-        ))));
-
-        let ast = TackyParser::new(&ast).parse().expect("parsing failed");
+        let ast = get_ast("return 3 & 5")?;
 
         let expected = expected(vec![
-            TackyInstruction::Binary {
-                operator: TackyBinOp::And,
-                src1: TackyValue::Constant(3),
-                src2: TackyValue::Constant(5),
-                dst: TackyValue::Var("tmp.0".into()),
-            },
+            binary(TackyBinOp::And, constant(3), constant(5), var("tmp.0")),
             TackyInstruction::Return(TackyValue::Var("tmp.0".into())),
         ]);
 
